@@ -49,7 +49,17 @@ pub fn wide(s: &str) -> Vec<u16> {
 
 fn main() {
     unsafe {
-        if std::env::args().any(|a| a == "--selftest") {
+        let args: Vec<String> = std::env::args().collect();
+        if let Some(pos) = args.iter().position(|a| a == "--render-panel") {
+            let out = args
+                .get(pos + 1)
+                .cloned()
+                .unwrap_or_else(|| "panel.png".to_string());
+            let ok = ui::render_preview(&out, 0, false, false);
+            println!("RENDER {}", if ok { "OK" } else { "FAIL" });
+            return;
+        }
+        if args.iter().any(|a| a == "--selftest") {
             ops::selftest();
             return;
         }

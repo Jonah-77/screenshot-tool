@@ -4,6 +4,10 @@
 //! 全部用 GDI 自绘，这样中文字体直接吃系统字体，不用打包字体文件。
 
 use crate::ops;
+use std::ffi::c_void;
+
+use image::{ImageFormat, RgbaImage};
+
 use crate::{app, wide};
 use windows_sys::Win32::Foundation::*;
 use windows_sys::Win32::Graphics::Gdi::*;
@@ -508,15 +512,42 @@ pub unsafe fn repaint_panel() {
     }
 }
 
+/// 面板绘制所需的全部状态。抽出来是为了能离屏渲染成 PNG 做视觉核对。
+pub struct PanelState {
+    pub count: u32,
+    pub notches: i32,
+    pub hover: i32,
+    pub flash: bool,
+    pub auto: bool,
+    pub show_border: bool,
+    pub note: String,
+    pub bw: i32,
+    pub bh: i32,
+}
+
 unsafe fn paint_panel(hwnd: HWND) {
     let a = app();
-    let l = layout();
-    let f = fonts();
-    let mut ps: PAINTSTRUCT = std::mem::zeroed();
-    let hdc = BeginPaint(hwnd, &mut ps);
-
+    let s = PanelState {
+        count: a.count,
+        notches: a.notches,
+        hover: a.hover,
+        flash: a.flash,
+        auto: a.auto,
+        show_border: a.show_border,
+        note: a.note.clone(),
+        bw: a.bbox.right - a.bbox.left,
+        bh: a.bbox.bottom - a.bbox.top,
+    };
     let mut rc: RECT = std::mem::zeroed();
     GetClientRect(hwnd, &mut rc);
+    let mut ps: PAINTSTRUCT = std::mem::zeroed();
+    let hdc = BeginPaint(hwnd, &mut ps);
+    draw_panel(hdc, &s, rc);
+}
+
+unsafe fn draw_panel(hdc: HDC, s: &PanelState, rc: RECT) {
+    let l = layout();
+    let f = fonts();
     fill(hdc, rc, BG);
 
     // 顶条
@@ -530,7 +561,7 @@ unsafe fn paint_panel(hwnd: HWND) {
         WHITE,
         DT_LEFT | DT_SINGLELINE | DT_VCENTER,
     );
-    let close_color = if a.hover == ID_CLOSE {
+    let close_color = if s.hover == ID_CLOSE {
         rgb(255, 107, 107)
     } else {
         rgb(150, 160, 181)
@@ -546,7 +577,7 @@ unsafe fn paint_panel(hwnd: HWND) {
     );
 
     // 尺寸 + 张数
-    let (w, h) = (a.bbox.right - a.bbox.left, a.bbox.bottom - a.bbox.top);
+    let (w, h) = (s.bw, s.bh);
     let sr = l.size_rc;
     text(
         hdc,
@@ -556,10 +587,10 @@ unsafe fn paint_panel(hwnd: HWND) {
         INK,
         DT_LEFT | DT_SINGLELINE | DT_VCENTER,
     );
-    let count_text = if a.note.is_empty() {
-        format!("已截 {} 张", a.count)
+    let count_text = if s.note.is_empty() {
+        format!("已截 {} 张", s.count)
     } else {
-        a.note.clone()
+        s.note.clone()
     };
     let cr = l.count_rc;
     text(
@@ -572,9 +603,9 @@ unsafe fn paint_panel(hwnd: HWND) {
     );
 
     // 主动作
-    let cap_bg = if a.flash {
+    let cap_bg = if s.flash {
         SUCCESS
-    } else if a.hover == ID_CAPTURE {
+    } else if s.hover == ID_CAPTURE {
         ACCENT_HOVER
     } else {
         ACCENT
@@ -591,13 +622,13 @@ unsafe fn paint_panel(hwnd: HWND) {
     );
 
     // 自动连拍
-    let (auto_bg, auto_fg) = if a.auto {
-        if a.hover == ID_AUTO {
+    let (auto_bg, auto_fg) = if s.auto {
+        if s.hover == ID_AUTO {
             (DANGER_HOVER, WHITE)
         } else {
             (DANGER, WHITE)
         }
-    } else if a.hover == ID_AUTO {
+    } else if s.hover == ID_AUTO {
         (SOFT_HOVER, ACCENT)
     } else {
         (SOFT, ACCENT)
@@ -606,7 +637,7 @@ unsafe fn paint_panel(hwnd: HWND) {
     let ar = l.auto;
     text(
         hdc,
-        if a.auto { "停止连拍" } else { "自动连拍" },
+        if s.auto { "停止连拍" } else { "自动连拍" },
         ar,
         f.btn_small,
         auto_fg,
@@ -618,7 +649,7 @@ unsafe fn paint_panel(hwnd: HWND) {
         hdc,
         l.single,
         9,
-        if a.hover == ID_SINGLE {
+        if s.hover == ID_SINGLE {
             rgb(233, 235, 239)
         } else {
             WHITE
@@ -638,7 +669,7 @@ unsafe fn paint_panel(hwnd: HWND) {
     let box_rc = rect(l.checkbox.left, l.checkbox.top + 5, 14, 14);
     fill(hdc, box_rc, WHITE);
     frame_rect(hdc, box_rc, rgb(200, 205, 215), 1);
-    if a.show_border {
+    if s.show_border {
         let mut pen_rc = box_rc;
         pen_rc.left += 3;
         pen_rc.top += 3;
@@ -670,7 +701,7 @@ unsafe fn paint_panel(hwnd: HWND) {
         hdc,
         l.minus,
         6,
-        if a.hover == ID_MINUS {
+        if s.hover == ID_MINUS {
             rgb(233, 235, 239)
         } else {
             WHITE
@@ -688,7 +719,7 @@ unsafe fn paint_panel(hwnd: HWND) {
     let nr = rect(l.minus.right + 2, l.checkbox.top, 26, 24);
     text(
         hdc,
-        &a.notches.to_string(),
+        &s.notches.to_string(),
         nr,
         f.num,
         INK,
@@ -698,7 +729,7 @@ unsafe fn paint_panel(hwnd: HWND) {
         hdc,
         l.plus,
         6,
-        if a.hover == ID_PLUS {
+        if s.hover == ID_PLUS {
             rgb(233, 235, 239)
         } else {
             WHITE
@@ -729,11 +760,10 @@ unsafe fn paint_panel(hwnd: HWND) {
         (l.open, "打开文件夹", ID_OPEN),
     ] {
         let rr = rect_rc;
-        let color = if a.hover == id { ACCENT } else { MUTED };
+        let color = if s.hover == id { ACCENT } else { MUTED };
         text(hdc, label, rr, f.count, color, DT_LEFT | DT_SINGLELINE);
     }
 
-    EndPaint(hwnd, &ps);
 }
 
 unsafe extern "system" fn panel_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
@@ -900,6 +930,59 @@ pub unsafe fn frame_visible(visible: bool) {
         if !h.is_null() {
             ShowWindow(*h, if visible { SW_SHOWNOACTIVATE } else { SW_HIDE });
         }
+    }
+}
+
+/// 离屏渲染面板成 PNG。不开窗口，用来核对字体、间距、配色是否走样。
+pub unsafe fn render_preview(path: &str, hover: i32, auto: bool, flash: bool) -> bool {
+    let screen = GetDC(std::ptr::null_mut());
+    let mem = CreateCompatibleDC(screen);
+
+    let mut bi: BITMAPINFO = std::mem::zeroed();
+    bi.bmiHeader.biSize = std::mem::size_of::<BITMAPINFOHEADER>() as u32;
+    bi.bmiHeader.biWidth = PW;
+    bi.bmiHeader.biHeight = -PH;
+    bi.bmiHeader.biPlanes = 1;
+    bi.bmiHeader.biBitCount = 32;
+    bi.bmiHeader.biCompression = 0;
+
+    let mut bits: *mut c_void = std::ptr::null_mut();
+    let dib = CreateDIBSection(mem, &bi, 0, &mut bits, std::ptr::null_mut(), 0);
+    if dib.is_null() || bits.is_null() {
+        return false;
+    }
+    let old = SelectObject(mem, dib as HGDIOBJ);
+
+    let s = PanelState {
+        count: 12,
+        notches: 3,
+        hover,
+        flash,
+        auto,
+        show_border: true,
+        note: String::new(),
+        bw: 980,
+        bh: 620,
+    };
+    draw_panel(mem, &s, rect(0, 0, PW, PH));
+
+    let raw = std::slice::from_raw_parts(bits as *const u8, (PW * PH * 4) as usize);
+    let mut buf = vec![0u8; (PW * PH * 4) as usize];
+    for i in 0..(PW * PH) as usize {
+        buf[i * 4] = raw[i * 4 + 2];
+        buf[i * 4 + 1] = raw[i * 4 + 1];
+        buf[i * 4 + 2] = raw[i * 4];
+        buf[i * 4 + 3] = 255;
+    }
+
+    SelectObject(mem, old);
+    DeleteObject(dib as HGDIOBJ);
+    DeleteDC(mem);
+    ReleaseDC(std::ptr::null_mut(), screen);
+
+    match RgbaImage::from_raw(PW as u32, PH as u32, buf) {
+        Some(img) => img.save_with_format(path, ImageFormat::Png).is_ok(),
+        None => false,
     }
 }
 

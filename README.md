@@ -4,18 +4,8 @@
 
 做它的起因很实际：长聊天记录一张张截要几十次，滚动截屏又常糊成一片。
 
-## 直接下载（不需要 Python）
-
-到 [Releases](https://github.com/Jonah-77/screenshot-tool/releases) 页面下载：
-
-| 文件 | 说明 |
-| --- | --- |
-| `ScreenshotTool.exe` | 单文件版，双击即用。推荐先试这个。 |
-| `ScreenshotTool-portable.zip` | 文件夹版，解压后双击里面的 exe。启动更快；单文件版若有问题就用这个。 |
-
-第一次运行如果被 Windows 提示「已保护你的电脑」，点「更多信息」→「仍要运行」（未做代码签名）。
-
-想从源码跑或自己改，见下面的说明。
+> **本分支是 Rust 实现**（`rust` 分支）。`main` 分支保留原来的 Python + tkinter 版本，两者功能对齐、互不影响。
+> Rust 版编出来是单个 exe（约 380 KB），不需要装 Python 和 Pillow。
 
 ## 它解决什么问题
 
@@ -43,32 +33,34 @@
 ## 环境要求
 
 - Windows 10 / 11
-- Python 3.9+，需要 `Pillow`
+- Rust 1.80+（只用 stable）
+
+依赖只有两个 crate：`windows-sys`（Win32 原始绑定）和 `image`（PNG 编码），没有 GUI 框架。
+
+## 构建
 
 ```bash
-pip install pillow
+cargo build --release
 ```
 
-> 只用到标准库的 `tkinter`、`ctypes` 加一个 `Pillow`，没有其他依赖。
+产物：`target\release\screenshot-tool.exe`，单文件，可直接拷走用。
 
-## 运行
+想跑测试：
 
 ```bash
-python 截图工具.py
+cargo test          # 面板布局命中、缩略图比较、编号扫描
 ```
 
-不想看到黑色控制台窗口的话，用 `pythonw` 启动：
+还有一个无交互自检，只验证抓屏→PNG 编码→回读这条链路：
 
 ```bash
-pythonw 截图工具.py
+screenshot-tool.exe --selftest
 ```
-
-**推荐做法**：在桌面建一个快捷方式，目标填 `pythonw.exe`，参数填这个脚本的完整路径。以后双击就行，不会有黑框。
 
 ## 用法
 
 1. 打开你要截的内容（聊天记录、文档、网页），**先滚到最顶部**
-2. 双击启动工具，屏幕变暗，拖出一个矩形框住内容区
+2. 双击 `screenshot-tool.exe`，屏幕变暗，拖出一个矩形框住内容区
 3. 反复点「截图并下滚」，或者点一次「自动连拍」让它自己跑
 4. 图片存在 `桌面\截图\`
 
@@ -86,21 +78,20 @@ pythonw 截图工具.py
 - **只能截屏幕上看得见的东西**。切到后台的窗口截不到。
 - 滚动依赖模拟鼠标滚轮，所以**目标窗口得能正常响应滚轮**。有些自绘界面的应用可能滚不动。
 - 自动连拍判断「到底了」是靠比较前后两屏画面，如果内容恰好高度重复（比如全是相同的表格行），可能提前停。
-- 只在 Windows 上工作（用了 Win32 API 和 DPI 感知）。
+- 只在 Windows 上工作（全程 Win32 API + Per-Monitor V2 DPI）。
 - 面板是无边框自绘窗口，拖顶部深色条可以移动它。
 
 ## 实现要点
 
-如果好奇里面怎么做的：
-
 | 问题 | 做法 |
 | --- | --- |
-| 高 DPI 下坐标错位 | 启动前 `SetProcessDpiAwareness(2)`，全程用物理像素 |
-| 红框挡住下面窗口的鼠标 | 红框窗口加 `WS_EX_TRANSPARENT`，做到真正的点击穿透 |
+| 高 DPI 下坐标错位 | 启动即 `SetProcessDpiAwarenessContext(PER_MONITOR_AWARE_V2)`，全程物理像素 |
+| 红框挡住下面窗口的鼠标 | 四条边各一个 3px 窗口，加 `WS_EX_TRANSPARENT`，真正的点击穿透，且不占遮罩 |
 | 点按钮时抢走微信焦点 | 面板加 `WS_EX_NOACTIVATE`，永远不激活 |
-| 面板收不到键盘事件 | 用 `GetAsyncKeyState` 全局轮询 End 键 |
+| 面板收不到键盘事件 | 面板拿不到焦点，改用 `GetAsyncKeyState` 全局轮询 End 键 |
 | 截图时把自己拍进去 | 红框和面板临时调成 alpha=0，而不是隐藏（隐藏会导致窗口闪烁） |
-| tkinter 做不出圆角 | 用 Canvas 自绘多边形按钮 |
+| 中文字体 | 全部 GDI 自绘，直接用系统 `Microsoft YaHei UI`，不打包字体 |
+| 圆角按钮 | `RoundRect` + 自算圆角，鼠标命中区在 `ui::layout()` 里统一定义并配了单测 |
 
 ## 许可证
 

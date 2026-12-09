@@ -19,3 +19,8 @@ dist/
 .idea/
 Thumbs.db
 desktop.ini
+
+# Rust
+/target/
+**/*.rs.bk
+
